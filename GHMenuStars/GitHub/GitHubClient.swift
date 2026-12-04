@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 enum GitHubError: Error, Equatable {
     case invalidRepositoryInput
@@ -8,10 +9,11 @@ enum GitHubError: Error, Equatable {
     case notModified
     case server(Int)
     case decoding
+    case incompleteTrendHistory
     case authPending
     case authDenied
     case missingToken
-    case transport(String)
+    case transport(String, urlErrorCode: Int? = nil)
 
     static func userMessage(for error: Error) -> String {
         switch error {
@@ -31,7 +33,7 @@ enum GitHubError: Error, Equatable {
             return "GitHub returned HTTP \(statusCode). Try again later."
         case GitHubError.decoding:
             return "GitHub returned an unexpected response."
-        case GitHubError.transport(let message):
+        case GitHubError.transport(let message, _):
             return message
         default:
             return "GitHub request failed. Try again later."
@@ -242,6 +244,16 @@ struct GitHubHTTPResult<T> {
 }
 
 final class GitHubClient {
+    private enum TrendHistory: String {
+        case star
+        case fork
+    }
+
+    private static let trendHistoryLog = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "com.jazzyalex.StargazerBar",
+        category: "TrendHistory"
+    )
+
     /// Page cap for incremental (since-scoped) trend refreshes — a poll only sees
     /// events added since the last check, so a couple of pages is plenty.
     static let trendPageLimit = 10
@@ -322,15 +334,24 @@ final class GitHubClient {
         try await fetchStargazerDates(owner: owner, name: name, since: since)
     }
 
-    func fetchStargazerDates(owner: String, name: String, since: Date? = nil, maxPages: Int? = nil) async throws -> [Date] {
+    func fetchStargazerDates(
+        owner: String, name: String, since: Date? = nil, maxPages: Int? = nil, expectedCount: Int? = nil
+    ) async throws -> [Date] {
         let basePath = "/repos/\(owner)/\(name)/stargazers?per_page=100"
-        let firstPage: GitHubHTTPResult<[GitHubStargazer]> = try await request(
-            path: basePath,
-            etag: nil,
-            requiresAuth: false,
-            accept: "application/vnd.github.star+json"
+        let firstPage: GitHubHTTPResult<[GitHubStargazer]> = try await requestHistoryPage(
+            path: basePath, history: .star, incremental: since != nil
         )
+        if firstPage.value.isEmpty, (expectedCount ?? 0) > 0 {
+            Self.logHistoryFailure(.star, path: basePath, incremental: since != nil,
+                                   reason: "GitHub returned an empty list for a nonzero star count")
+            throw GitHubError.incompleteTrendHistory
+        }
         guard let lastPage = Self.pageNumber(from: firstPage.lastPagePath), lastPage > 1 else {
+            if firstPage.nextPagePath != nil {
+                Self.logHistoryFailure(.star, path: basePath, incremental: since != nil,
+                                       reason: "GitHub linked to more pages without identifying the last page")
+                throw GitHubError.incompleteTrendHistory
+            }
             return firstPage.value.map(\.starredAt).filter { date in
                 since.map { date >= $0 } ?? true
             }.sorted()
@@ -356,11 +377,8 @@ final class GitHubClient {
             ? firstPage.value.map(\.starredAt).filter { date in since.map { date >= $0 } ?? true }
             : []
         for page in pages {
-            let result: GitHubHTTPResult<[GitHubStargazer]> = try await request(
-                path: "\(basePath)&page=\(page)",
-                etag: nil,
-                requiresAuth: false,
-                accept: "application/vnd.github.star+json"
+            let result: GitHubHTTPResult<[GitHubStargazer]> = try await requestHistoryPage(
+                path: "\(basePath)&page=\(page)", history: .star, incremental: since != nil
             )
             let pageDates = result.value.map(\.starredAt)
             dates.append(contentsOf: pageDates.filter { date in
@@ -378,17 +396,22 @@ final class GitHubClient {
         try await fetchForkDates(owner: owner, name: name, since: since)
     }
 
-    func fetchForkDates(owner: String, name: String, since: Date? = nil, maxPages: Int? = nil) async throws -> [Date] {
+    func fetchForkDates(
+        owner: String, name: String, since: Date? = nil, maxPages: Int? = nil, expectedCount: Int? = nil
+    ) async throws -> [Date] {
         var path: String? = "/repos/\(owner)/\(name)/forks?sort=newest&per_page=100"
         var dates: [Date] = []
         var pagesFetched = 0
 
         while let currentPath = path {
-            let result: GitHubHTTPResult<[GitHubFork]> = try await request(
-                path: currentPath,
-                etag: nil,
-                requiresAuth: false
+            let result: GitHubHTTPResult<[GitHubFork]> = try await requestHistoryPage(
+                path: currentPath, history: .fork, incremental: since != nil
             )
+            if pagesFetched == 0, result.value.isEmpty, (expectedCount ?? 0) > 0 {
+                Self.logHistoryFailure(.fork, path: currentPath, incremental: since != nil,
+                                       reason: "GitHub returned an empty list for a nonzero fork count")
+                throw GitHubError.incompleteTrendHistory
+            }
             pagesFetched += 1
             let pageDates = result.value.map(\.createdAt)
             dates.append(contentsOf: pageDates.filter { date in
@@ -399,12 +422,64 @@ final class GitHubClient {
             }
             // Forks come newest-first, so capping keeps the most recent pages.
             if let maxPages, pagesFetched >= maxPages {
+                if since != nil, result.nextPagePath != nil {
+                    Self.logHistoryFailure(.fork, path: currentPath, incremental: true,
+                                           reason: "page limit reached before the saved chart cutoff")
+                    throw GitHubError.incompleteTrendHistory
+                }
                 break
             }
             path = result.nextPagePath
         }
 
         return dates.sorted()
+    }
+
+    private func requestHistoryPage<T: Decodable>(
+        path: String, history: TrendHistory, incremental: Bool
+    ) async throws -> GitHubHTTPResult<T> {
+        do {
+            return try await request(path: path, etag: nil, requiresAuth: false,
+                                     accept: history == .star ? "application/vnd.github.star+json" : "application/vnd.github+json")
+        } catch {
+            if let reason = Self.historyFailureReason(error) {
+                Self.logHistoryFailure(history, path: path, incremental: incremental, reason: reason)
+            }
+            throw error
+        }
+    }
+
+    private static func logHistoryFailure(_ history: TrendHistory, path: String, incremental: Bool, reason: String) {
+        let mode = incremental ? "incremental" : "backfill"
+        let route = String(path.prefix { $0 != "?" })
+        let page = pageNumber(from: path) ?? 1
+        trendHistoryLog.warning("\(history.rawValue, privacy: .public) history \(mode, privacy: .public) failed on page \(page, privacy: .public): \(reason, privacy: .public) (route: \(route, privacy: .private(mask: .hash)))")
+    }
+
+    private static func historyFailureReason(_ error: Error) -> String? {
+        switch error {
+        case is CancellationError:
+            return nil
+        case GitHubError.rateLimited(let state):
+            return state.resetAt.map { "GitHub rate limit until \(iso8601String(from: $0))" } ?? "GitHub rate limit"
+        case GitHubError.unauthorized:
+            return "HTTP 401 (unauthorized)"
+        case GitHubError.notFoundOrPrivate:
+            return "HTTP 404 (not found or access restricted)"
+        case GitHubError.notModified:
+            return "unexpected HTTP 304"
+        case GitHubError.server(let status):
+            return "HTTP \(status)"
+        case GitHubError.decoding:
+            return "response decoding failed"
+        case GitHubError.transport(let message, let code):
+            if let code {
+                return code == URLError.cancelled.rawValue ? nil : "URLSession transport error (NSURLErrorDomain \(code))"
+            }
+            return message == "Invalid URL" || message == "Missing HTTP response" ? message : "transport error"
+        default:
+            return "unexpected request failure"
+        }
     }
 
     /// Validates a pasted token by asking who it belongs to. Deliberately does
@@ -825,7 +900,9 @@ final class GitHubClient {
         do {
             (data, response) = try await session.data(for: request, delegate: strict ? RejectGitHubRedirects() : nil)
         } catch {
-            throw GitHubError.transport(error.localizedDescription)
+            let urlError = error as NSError
+            throw GitHubError.transport(error.localizedDescription,
+                                        urlErrorCode: urlError.domain == NSURLErrorDomain ? urlError.code : nil)
         }
 
         guard let http = response as? HTTPURLResponse else {

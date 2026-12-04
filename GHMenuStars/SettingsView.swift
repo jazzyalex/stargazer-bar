@@ -891,7 +891,7 @@ struct SettingsView: View {
                     && $0.name.caseInsensitiveCompare(name) == .orderedSame
             })?.id else { return }
             if !points.isEmpty {
-                repoStore.setTrendPoints(points, range: .all, for: id)
+                repoStore.setTrendPoints(points, range: .all, coveredThrough: checkedAt, for: id)
             }
             repoStore.setMaintainerRadar(radar.hasData ? radar : nil, for: id)
         }
@@ -906,9 +906,12 @@ struct SettingsView: View {
     ) async -> [RepoTrendPoint] {
         do {
             let pageLimit = gitHubClient.trendBackfillPageLimit()
-            async let starDates = gitHubClient.fetchStargazerDates(owner: owner, name: name, maxPages: pageLimit)
-            async let forkDates = gitHubClient.fetchForkDates(owner: owner, name: name, maxPages: pageLimit)
-            let (resolvedStarDates, resolvedForkDates) = try await (starDates, forkDates)
+            async let starDates = gitHubClient.fetchStargazerDates(owner: owner, name: name, maxPages: pageLimit, expectedCount: stars)
+            async let forkDates = gitHubClient.fetchForkDates(owner: owner, name: name, maxPages: pageLimit, expectedCount: forks)
+            let (allStarDates, allForkDates) = try await (starDates, forkDates)
+            let resolvedStarDates = allStarDates.filter { $0 <= checkedAt }
+            let resolvedForkDates = allForkDates.filter { $0 <= checkedAt }
+            guard resolvedStarDates.count <= stars, resolvedForkDates.count <= forks else { return [] }
             return RepoTrendBuilder.points(
                 stars: stars,
                 forks: forks,

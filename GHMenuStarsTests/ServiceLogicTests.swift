@@ -76,7 +76,7 @@ final class ServiceLogicTests: XCTestCase {
         XCTAssertEqual(points.count, 366)
     }
 
-    func testTrendExtendAppendsNewDaysPreservesHistoryAndPinsTotals() {
+    func testTrendExtendAppendsNewDaysAndPreservesHistory() throws {
         let calendar = Calendar(identifier: .gregorian)
         let day0 = calendar.startOfDay(for: calendar.date(from: DateComponents(year: 2026, month: 6, day: 1))!)
         let existing = [
@@ -86,7 +86,7 @@ final class ServiceLogicTests: XCTestCase {
         let now = calendar.date(from: DateComponents(year: 2026, month: 6, day: 3, hour: 12))!
         let newStar = calendar.date(from: DateComponents(year: 2026, month: 6, day: 3, hour: 8))!
 
-        let extended = RepoTrendBuilder.extend(
+        let extended = try XCTUnwrap(RepoTrendBuilder.extend(
             existing: existing,
             newStarDates: [newStar, newStar],
             newForkDates: [newStar],
@@ -94,19 +94,18 @@ final class ServiceLogicTests: XCTestCase {
             totalForks: 11,
             now: now,
             calendar: calendar
-        )
+        ))
 
         // Historical prefix is preserved verbatim; one new day (Jun 3) is appended.
         XCTAssertEqual(extended.count, 3)
         XCTAssertEqual(extended[0], existing[0])
         XCTAssertEqual(extended[1], existing[1])
         XCTAssertEqual(extended.last?.date, calendar.startOfDay(for: now))
-        // Final point is pinned to the true totals.
         XCTAssertEqual(extended.last?.stars, 104)
         XCTAssertEqual(extended.last?.forks, 11)
     }
 
-    func testTrendExtendBumpsCurrentDayWithoutAddingPoints() {
+    func testTrendExtendBumpsCurrentDayWithoutAddingPoints() throws {
         let calendar = Calendar(identifier: .gregorian)
         let day0 = calendar.startOfDay(for: calendar.date(from: DateComponents(year: 2026, month: 6, day: 1))!)
         let existing = [
@@ -117,7 +116,7 @@ final class ServiceLogicTests: XCTestCase {
         let now = calendar.date(byAdding: .hour, value: 30, to: day0)!
         let newStar = calendar.date(byAdding: .hour, value: 29, to: day0)!
 
-        let extended = RepoTrendBuilder.extend(
+        let extended = try XCTUnwrap(RepoTrendBuilder.extend(
             existing: existing,
             newStarDates: [newStar],
             newForkDates: [],
@@ -125,7 +124,7 @@ final class ServiceLogicTests: XCTestCase {
             totalForks: 10,
             now: now,
             calendar: calendar
-        )
+        ))
 
         XCTAssertEqual(extended.count, 2)
         XCTAssertEqual(extended.last?.stars, 103)

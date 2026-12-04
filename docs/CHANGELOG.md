@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1] - 2026-12-03
+
+### Fixes
+
+- **Star and fork charts recover after a failed history refresh.** Stargazer Bar keeps its last chart and retries from the last date it covered. Existing charts rebuild on a successful history check, correcting false spikes in **Best day** and **Peak week**.
+- Failed star and fork history requests now record the cause in the Mac’s local system log.
+
 ## [0.8.0] - 2026-11-23
 
 ### Features

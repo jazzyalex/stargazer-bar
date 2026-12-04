@@ -256,10 +256,8 @@ enum RepoTrendBuilder {
         return points
     }
 
-    /// Extends an existing all-time curve with only the events observed since
-    /// the last check, instead of rebuilding from the full history. The historical
-    /// prefix is preserved verbatim; new events bump the current day and/or append
-    /// new daily points, and the final point is re-pinned to the true totals.
+    /// Extends the curve with dated additions. A total the events can't explain
+    /// needs a backfill, since assigning the difference to today invents a gain.
     static func extend(
         existing: [RepoTrendPoint],
         newStarDates: [Date],
@@ -268,22 +266,14 @@ enum RepoTrendBuilder {
         totalForks: Int,
         now: Date = Date(),
         calendar: Calendar = Calendar(identifier: .gregorian)
-    ) -> [RepoTrendPoint] {
-        guard let last = existing.last else {
-            return points(
-                stars: totalStars,
-                forks: totalForks,
-                starDates: newStarDates,
-                forkDates: newForkDates,
-                range: .all,
-                now: now,
-                calendar: calendar
-            )
-        }
+    ) -> [RepoTrendPoint]? {
+        guard let last = existing.last else { return nil }
 
         let end = calendar.startOfDay(for: now)
         let starByDay = countsByDay(newStarDates, from: last.date, through: now, calendar: calendar)
         let forkByDay = countsByDay(newForkDates, from: last.date, through: now, calendar: calendar)
+        guard last.stars + starByDay.values.reduce(0, +) == totalStars,
+              last.forks + forkByDay.values.reduce(0, +) == totalForks else { return nil }
 
         var points = existing
         // Events landing on the current final day bump that point in place.
@@ -304,11 +294,6 @@ enum RepoTrendBuilder {
             day = next
         }
 
-        if var tail = points.last {
-            tail.stars = totalStars
-            tail.forks = totalForks
-            points[points.count - 1] = tail
-        }
         return points
     }
 
@@ -373,6 +358,8 @@ struct TrackedRepo: Codable, Identifiable, Equatable {
     var isMuted: Bool
     var trendPoints: [RepoTrendPoint]
     var trendRange: RepoTrendRange?
+    /// Event cutoff of the saved curve. A missing value also marks pre-fix charts for backfill.
+    var trendCoveredThrough: Date?
     var maintainerRadar: RepoMaintainerRadar?
     var latestRelease: LatestReleaseSummary?
     var recentReleases: RecentReleasesSummary?
@@ -409,6 +396,7 @@ struct TrackedRepo: Codable, Identifiable, Equatable {
         case isMuted
         case trendPoints
         case trendRange
+        case trendCoveredThrough
         case maintainerRadar
         case latestRelease
         case recentReleases
@@ -442,6 +430,7 @@ struct TrackedRepo: Codable, Identifiable, Equatable {
         isMuted: Bool = false,
         trendPoints: [RepoTrendPoint] = [],
         trendRange: RepoTrendRange? = nil,
+        trendCoveredThrough: Date? = nil,
         maintainerRadar: RepoMaintainerRadar? = nil,
         latestRelease: LatestReleaseSummary? = nil,
         recentReleases: RecentReleasesSummary? = nil,
@@ -473,6 +462,7 @@ struct TrackedRepo: Codable, Identifiable, Equatable {
         self.isMuted = isMuted
         self.trendPoints = trendPoints
         self.trendRange = trendRange
+        self.trendCoveredThrough = trendCoveredThrough
         self.maintainerRadar = maintainerRadar
         self.latestRelease = latestRelease
         self.recentReleases = recentReleases
@@ -508,6 +498,7 @@ struct TrackedRepo: Codable, Identifiable, Equatable {
         isMuted = try container.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
         trendPoints = try container.decodeIfPresent([RepoTrendPoint].self, forKey: .trendPoints) ?? []
         trendRange = try container.decodeIfPresent(RepoTrendRange.self, forKey: .trendRange)
+        trendCoveredThrough = try container.decodeIfPresent(Date.self, forKey: .trendCoveredThrough)
         maintainerRadar = try container.decodeIfPresent(RepoMaintainerRadar.self, forKey: .maintainerRadar)
         latestRelease = try container.decodeIfPresent(LatestReleaseSummary.self, forKey: .latestRelease)
         recentReleases = try container.decodeIfPresent(RecentReleasesSummary.self, forKey: .recentReleases)

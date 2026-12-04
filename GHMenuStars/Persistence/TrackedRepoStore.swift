@@ -60,6 +60,7 @@ final class TrackedRepoStore: ObservableObject {
             if !repo.trendPoints.isEmpty {
                 existing.trendPoints = repo.trendPoints
                 existing.trendRange = repo.trendRange
+                existing.trendCoveredThrough = repo.trendCoveredThrough
             }
             existing.maintainerRadar = repo.maintainerRadar ?? existing.maintainerRadar
             trackedRepos[index] = existing
@@ -142,9 +143,11 @@ final class TrackedRepoStore: ObservableObject {
         repo.lastForksDelta = delta.forksDelta
         repo.etagRepo = didFlipVisibility ? nil : (snapshot.repoETag ?? repo.etagRepo)
         repo.etagReleases = didFlipVisibility ? nil : (snapshot.releasesETag ?? repo.etagReleases)
-        if let trendPoints = snapshot.trendPoints {
+        if let trendPoints = snapshot.trendPoints,
+           snapshot.checkedAt >= (repo.trendCoveredThrough ?? .distantPast) {
             repo.trendPoints = trendPoints
             repo.trendRange = snapshot.trendRange
+            repo.trendCoveredThrough = snapshot.checkedAt
         }
         if let commitActivity = snapshot.commitActivity {
             // Rebuilt wholesale each poll: the window slides, so old days must
@@ -201,10 +204,12 @@ final class TrackedRepoStore: ObservableObject {
         saveAll()
     }
 
-    func setTrendPoints(_ points: [RepoTrendPoint], range: RepoTrendRange?, for repoID: UUID) {
-        guard let index = trackedRepos.firstIndex(where: { $0.id == repoID }) else { return }
+    func setTrendPoints(_ points: [RepoTrendPoint], range: RepoTrendRange, coveredThrough: Date, for repoID: UUID) {
+        guard let index = trackedRepos.firstIndex(where: { $0.id == repoID }),
+              coveredThrough >= (trackedRepos[index].trendCoveredThrough ?? .distantPast) else { return }
         trackedRepos[index].trendPoints = points
         trackedRepos[index].trendRange = range
+        trackedRepos[index].trendCoveredThrough = coveredThrough
         saveAll()
     }
 

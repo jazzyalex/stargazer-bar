@@ -217,6 +217,133 @@ final class StargazerTrackingTests: XCTestCase {
     }
 
     @MainActor
+    func testTrendRetriesFromSavedCoverageAfterFailedAndIncompletePolls() async throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "GHMenuStarsTests.\(UUID())"))
+        let (store, polling) = makeTrendPoller(defaults: defaults)
+        let calendar = Calendar(identifier: .gregorian)
+        let today = calendar.startOfDay(for: Date())
+        func day(_ offset: Int) -> Date { calendar.date(byAdding: .day, value: offset, to: today)! }
+        let coveredThrough = day(-7).addingTimeInterval(3600)
+        let firstMissedStar = day(-5).addingTimeInterval(3600)
+        let secondMissedStar = day(-3).addingTimeInterval(3600)
+        let savedPoints = (-14 ... -7).map { RepoTrendPoint(date: day($0), stars: $0 == -7 ? 101 : 100, forks: 10) }
+        let tracked = TrackedRepo(owner: "owner", name: "repo", source: .manual,
+            lastStars: 101, lastForks: 10, lastSuccessfulCheckAt: coveredThrough, trendPoints: savedPoints,
+            trendRange: .all, trendCoveredThrough: coveredThrough)
+        store.setTrackedRepo(tracked)
+
+        let starsPath = repo + "/stargazers?per_page=100"
+        let forksPath = repo + "/forks?sort=newest&per_page=100"
+        let formatter = ISO8601DateFormatter()
+        var metadata = repoBody(count: 103)
+        metadata["forks_count"] = 11
+        MockURLProtocol.responses = [
+            repo: response(metadata, headers: ["ETag": "metadata"]),
+            repo + "/releases?per_page=100": response([]),
+            starsPath: response([coveredThrough, firstMissedStar].map { ["starred_at": formatter.string(from: $0)] }),
+            forksPath: response([], status: 500)
+        ]
+
+        await polling.refresh(repo: tracked)
+        let failed = try XCTUnwrap(TrackedRepoStore(defaults: defaults, legacyDefaults: nil).trackedRepos.first)
+        XCTAssertEqual(failed.lastStars, 103)
+        XCTAssertEqual(failed.lastForks, 11)
+        XCTAssertGreaterThan(try XCTUnwrap(failed.lastSuccessfulCheckAt), secondMissedStar)
+        XCTAssertEqual(failed.trendCoveredThrough, coveredThrough)
+        XCTAssertEqual(failed.trendPoints, savedPoints)
+
+        MockURLProtocol.responses[repo] = response([], status: 304)
+        MockURLProtocol.responses[forksPath] = response([["created_at": formatter.string(from: firstMissedStar)]])
+        await polling.refresh(repo: failed)
+        let incomplete = try XCTUnwrap(store.trackedRepos.first)
+        XCTAssertEqual(incomplete.trendCoveredThrough, coveredThrough)
+        XCTAssertEqual(incomplete.trendPoints, savedPoints)
+
+        MockURLProtocol.responses[starsPath] = response([coveredThrough, firstMissedStar, secondMissedStar].map {
+            ["starred_at": formatter.string(from: $0)]
+        })
+        await polling.refresh(repo: incomplete)
+        let recovered = try XCTUnwrap(TrackedRepoStore(defaults: defaults, legacyDefaults: nil).trackedRepos.first)
+        XCTAssertEqual(recovered.trendCoveredThrough, recovered.lastSuccessfulCheckAt)
+        XCTAssertEqual(Array(recovered.trendPoints.prefix(savedPoints.count)), savedPoints)
+        XCTAssertEqual(recovered.trendPoints.first { $0.date == day(-5) }, RepoTrendPoint(date: day(-5), stars: 102, forks: 11))
+        XCTAssertEqual(recovered.trendPoints.first { $0.date == day(-3) }?.stars, 103)
+        XCTAssertEqual(recovered.trendPoints.last?.stars, 103)
+        XCTAssertEqual(TrendAnomalyStats.bestDay(in: recovered.trendPoints)?.gain, 1)
+        XCTAssertEqual(TrendAnomalyStats.peakWeek(in: recovered.trendPoints)?.gain, 3)
+    }
+
+    @MainActor
+    func testRefreshRebuildsSavedAgentSessionsSpikeWithUnchangedMetadata() async throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "GHMenuStarsTests.\(UUID())"))
+        let (store, polling) = makeTrendPoller(defaults: defaults)
+        let calendar = Calendar(identifier: .gregorian)
+        let july16 = calendar.date(from: DateComponents(year: 2026, month: 7, day: 16))!
+        let november24 = calendar.date(from: DateComponents(year: 2026, month: 11, day: 24))!
+        func day(_ offset: Int) -> Date { calendar.date(byAdding: .day, value: offset, to: november24)! }
+        let plateauDays = calendar.dateComponents([.day], from: july16, to: november24).day!
+        let savedPoints = (-plateauDays ... 6).map { offset in
+            RepoTrendPoint(date: day(offset), stars: offset < 0 ? 721 : 953 + offset, forks: offset < 0 ? 46 : 74)
+        }
+        let tracked = TrackedRepo(owner: "jazzyalex", name: "agent-sessions", source: .manual, lastStars: 959,
+            lastForks: 74, lastSuccessfulCheckAt: day(6).addingTimeInterval(3600), trendPoints: savedPoints, trendRange: .all)
+        store.setTrackedRepo(tracked)
+        let legacy = try XCTUnwrap(TrackedRepoStore(defaults: defaults, legacyDefaults: nil).trackedRepos.first)
+        XCTAssertNil(legacy.trendCoveredThrough)
+        XCTAssertEqual(TrendAnomalyStats.bestDay(in: legacy.trendPoints)?.gain, 232)
+        XCTAssertEqual(TrendAnomalyStats.peakWeek(in: legacy.trendPoints)?.gain, 238)
+
+        let path = "/repos/jazzyalex/agent-sessions"
+        let starsPath = path + "/stargazers?per_page=100"
+        let formatter = ISO8601DateFormatter()
+        let olderStars = Array(repeating: day(-plateauDays - 1), count: 721)
+        let missedStars = (0..<231).map { day(-plateauDays + $0 / 2) }
+        let starDates = (olderStars + missedStars + (0...6).map(day)).map {
+            ["starred_at": formatter.string(from: $0.addingTimeInterval(3600))]
+        }
+        let forks = Array(repeating: ["created_at": formatter.string(from: day(-plateauDays - 1))], count: 74)
+        MockURLProtocol.responses = [
+            path: response(["full_name": "jazzyalex/agent-sessions", "stargazers_count": 959, "forks_count": 74, "private": false]),
+            path + "/releases?per_page=100": response([]),
+            starsPath: response([]),
+            path + "/forks?sort=newest&per_page=100": response(forks)
+        ]
+
+        await polling.refresh(repo: legacy)
+        let afterEmptyStars = try XCTUnwrap(store.trackedRepos.first)
+        XCTAssertNil(afterEmptyStars.trendCoveredThrough)
+        XCTAssertEqual(afterEmptyStars.trendPoints, savedPoints)
+
+        for page in 1...10 {
+            let requestPath = page == 1 ? starsPath : starsPath + "&page=\(page)"
+            let headers = page == 1 ? ["Link": "<https://api.github.com\(starsPath)&page=10>; rel=\"last\""] : [:]
+            MockURLProtocol.responses[requestPath] = response(Array(starDates[((page - 1) * 100)..<min(page * 100, starDates.count)]), headers: headers)
+        }
+
+        let forksPath = path + "/forks?sort=newest&per_page=100"
+        MockURLProtocol.responses[forksPath] = response([])
+        await polling.refresh(repo: afterEmptyStars)
+        let afterEmptyForks = try XCTUnwrap(store.trackedRepos.first)
+        XCTAssertNil(afterEmptyForks.trendCoveredThrough)
+        XCTAssertEqual(afterEmptyForks.trendPoints, savedPoints)
+
+        MockURLProtocol.responses[forksPath] = response(forks)
+        await polling.refresh(repo: afterEmptyForks)
+        let repaired = try XCTUnwrap(store.trackedRepos.first)
+        XCTAssertNotNil(repaired.trendCoveredThrough)
+        XCTAssertEqual(repaired.trendPoints.first { $0.date == day(-1) }?.stars, 952)
+        XCTAssertEqual(repaired.trendPoints.first { $0.date == november24 }?.stars, 953)
+        XCTAssertEqual(TrendAnomalyDetector.dailyGains(repaired.trendPoints).first { $0.date == november24 }?.gain, 1)
+        XCTAssertEqual(TrendAnomalyStats.bestDay(in: repaired.trendPoints)?.gain, 2)
+        XCTAssertEqual(TrendAnomalyStats.peakWeek(in: repaired.trendPoints)?.gain, 14)
+
+        MockURLProtocol.requestedPaths = []
+        await polling.refresh(repo: repaired)
+        XCTAssertFalse(MockURLProtocol.requestedPaths.contains(starsPath))
+        XCTAssertEqual(store.trackedRepos.first?.trendCoveredThrough, repaired.trendCoveredThrough)
+    }
+
+    @MainActor
     func testCountMismatchShowsLiveAccountsWithoutWritingBaselineOrHistory() async throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
         let repoStore = TrackedRepoStore(defaults: defaults, legacyDefaults: nil)
@@ -487,6 +614,19 @@ final class StargazerTrackingTests: XCTestCase {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockURLProtocol.self]
         return GitHubClient(session: URLSession(configuration: configuration))
+    }
+
+    @MainActor
+    private func makeTrendPoller(defaults: UserDefaults) -> (TrackedRepoStore, RepoPollingService) {
+        let store = TrackedRepoStore(defaults: defaults, legacyDefaults: nil)
+        let settings = SettingsStore(defaults: defaults, legacyDefaults: nil)
+        settings.update { $0.isMuted = true }
+        let client = makeClient()
+        let polling = RepoPollingService(repoStore: store, settingsStore: settings, gitHubClient: client,
+            repoAccess: GitHubRepoAccess(client: client, patProvider: { nil }, ambientProvider: { nil }),
+            notificationService: NotificationService(),
+            soundService: SoundService(), animationCoordinator: AnimationCoordinator())
+        return (store, polling)
     }
 
     private func observe(_ client: GitHubClient, count: Int, directory: Bool = false) async throws -> GitHubClient.StargazerObservation {

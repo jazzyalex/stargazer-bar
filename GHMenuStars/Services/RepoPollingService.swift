@@ -342,35 +342,52 @@ final class RepoPollingService {
         checkedAt: Date,
         identityCheck: StargazerTrackingService.CheckResult
     ) async -> [RepoTrendPoint]? {
-        guard shouldRefreshTrend(for: repo, stars: stars, forks: forks, checkedAt: checkedAt) else {
-            return nil
-        }
+        let last = repo.trendPoints.last
+        let since = repo.trendRange == .all && !repo.isPrivate ? repo.trendCoveredThrough : nil
+        if since != nil, last?.stars == stars, last?.forks == forks { return nil }
+
         do {
-            // Incremental path: an established all-time curve only needs the
-            // events added since the last successful check, which is a handful of
-            // pages instead of the repo's entire stargazer/fork history.
-            if !repo.trendPoints.isEmpty,
-               repo.trendRange == .all,
-               !isFlatTrend(repo.trendPoints),
-               let since = repo.lastSuccessfulCheckAt {
-                async let starDates = trendStarDates(for: repo, since: since, limit: GitHubClient.trendPageLimit, identityCheck: identityCheck)
-                async let forkDates = gitHubClient.fetchForkDates(owner: repo.owner, name: repo.name, since: since, maxPages: GitHubClient.trendPageLimit)
-                let (newStarDates, newForkDates) = try await (starDates, forkDates)
-                return RepoTrendBuilder.extend(
-                    existing: repo.trendPoints,
-                    newStarDates: newStarDates,
-                    newForkDates: newForkDates,
-                    totalStars: stars,
-                    totalForks: forks,
-                    now: checkedAt
-                )
+            if let since, last != nil {
+                do {
+                    async let starDates = trendStarDates(for: repo, since: since, limit: GitHubClient.trendPageLimit,
+                                                        expectedCount: stars, identityCheck: identityCheck)
+                    async let forkDates = gitHubClient.fetchForkDates(owner: repo.owner, name: repo.name, since: since,
+                                                                     maxPages: GitHubClient.trendPageLimit, expectedCount: forks)
+                    let (newStarDates, newForkDates) = try await (starDates, forkDates)
+                    if let extended = RepoTrendBuilder.extend(
+                        existing: repo.trendPoints,
+                        newStarDates: newStarDates.filter { $0 > since },
+                        newForkDates: newForkDates.filter { $0 > since },
+                        totalStars: stars,
+                        totalForks: forks,
+                        now: checkedAt
+                    ) {
+                        return extended
+                    }
+                } catch GitHubError.incompleteTrendHistory {
+                    // Try a backfill when the incremental walk couldn't cover the interval.
+                }
             }
 
-            // Full backfill: first time, or the stored curve is empty/degenerate.
+            // Rebuild legacy curves even if metadata is unchanged. Their old
+            // metadata timestamp cannot tell us which events the curve covered.
             let pageLimit = gitHubClient.trendBackfillPageLimit()
-            async let starDates = trendStarDates(for: repo, since: nil, limit: pageLimit, identityCheck: identityCheck)
-            async let forkDates = gitHubClient.fetchForkDates(owner: repo.owner, name: repo.name, maxPages: pageLimit)
-            let (resolvedStarDates, resolvedForkDates) = try await (starDates, forkDates)
+            async let starDates = trendStarDates(for: repo, since: nil, limit: pageLimit,
+                                                expectedCount: stars, identityCheck: identityCheck)
+            async let forkDates = gitHubClient.fetchForkDates(owner: repo.owner, name: repo.name,
+                                                             maxPages: pageLimit, expectedCount: forks)
+            let (allStarDates, allForkDates) = try await (starDates, forkDates)
+            let resolvedStarDates = allStarDates.filter { $0 <= checkedAt }
+            let resolvedForkDates = allForkDates.filter { $0 <= checkedAt }
+            guard resolvedStarDates.count <= stars, resolvedForkDates.count <= forks else { return nil }
+            if let since, let last {
+                // A complete list can also repair changes older than the cutoff.
+                // A capped list needs enough dated additions to explain growth.
+                let addedStars = resolvedStarDates.lazy.filter { $0 > since }.count
+                let addedForks = resolvedForkDates.lazy.filter { $0 > since }.count
+                guard resolvedStarDates.count == stars || addedStars >= stars - last.stars,
+                      resolvedForkDates.count == forks || addedForks >= forks - last.forks else { return nil }
+            }
             return RepoTrendBuilder.points(
                 stars: stars,
                 forks: forks,
@@ -384,25 +401,13 @@ final class RepoPollingService {
         }
     }
 
-    private func trendStarDates(for repo: TrackedRepo, since: Date?, limit: Int,
+    private func trendStarDates(for repo: TrackedRepo, since: Date?, limit: Int, expectedCount: Int,
                                 identityCheck: StargazerTrackingService.CheckResult) async throws -> [Date] {
         if case .observed(let dates) = identityCheck {
             return dates.filter { date in since.map { date >= $0 } ?? true }
         }
-        return try await gitHubClient.fetchStargazerDates(owner: repo.owner, name: repo.name, since: since, maxPages: limit)
-    }
-
-    private func shouldRefreshTrend(for repo: TrackedRepo, stars: Int, forks: Int, checkedAt: Date) -> Bool {
-        if repo.trendPoints.isEmpty { return true }
-        if repo.trendRange != .all { return true }
-        if repo.lastStars != stars || repo.lastForks != forks { return true }
-        if isFlatTrend(repo.trendPoints), stars + forks > 0 { return true }
-        return false
-    }
-
-    private func isFlatTrend(_ points: [RepoTrendPoint]) -> Bool {
-        guard let first = points.first else { return true }
-        return points.allSatisfy { $0.stars == first.stars && $0.forks == first.forks }
+        return try await gitHubClient.fetchStargazerDates(owner: repo.owner, name: repo.name, since: since,
+                                                         maxPages: limit, expectedCount: expectedCount)
     }
 
     /// The star delta that should drive user-facing cues.

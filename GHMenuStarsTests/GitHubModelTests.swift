@@ -321,6 +321,16 @@ final class GitHubModelTests: XCTestCase {
             "/repos/owner/repo/stargazers?per_page=100&page=2",
             "/repos/owner/repo/stargazers?per_page=100&page=3"
         ])
+
+        let firstPath = "/repos/owner/repo/stargazers?per_page=100"
+        MockURLProtocol.responses[firstPath]?.headers["Link"] =
+            #"<https://api.github.com/repos/owner/repo/stargazers?per_page=100&page=2>; rel="next""#
+        do {
+            _ = try await client.fetchStargazerDates(owner: "owner", name: "repo")
+            XCTFail("An incomplete list must not be treated as a backfill")
+        } catch {
+            XCTAssertEqual(error as? GitHubError, .incompleteTrendHistory)
+        }
     }
 
     func testAllStargazerBackfillIsPageBoundedForLargeRepos() async throws {
@@ -387,6 +397,19 @@ final class GitHubModelTests: XCTestCase {
         _ = try await client.fetchForkDates(owner: "owner", name: "repo", maxPages: 2)
 
         // Stops after the newest two pages; page 3 is never requested.
+        XCTAssertEqual(MockURLProtocol.requestedPaths, [
+            "/repos/owner/repo/forks?sort=newest&per_page=100",
+            "/repos/owner/repo/forks?sort=newest&per_page=100&page=2"
+        ])
+
+        MockURLProtocol.requestedPaths = []
+        let since = ISO8601DateFormatter().date(from: "2026-01-01T00:00:00Z")!
+        do {
+            _ = try await client.fetchForkDates(owner: "owner", name: "repo", since: since, maxPages: 2)
+            XCTFail("A capped incremental walk must report that it did not reach the saved cutoff")
+        } catch {
+            XCTAssertEqual(error as? GitHubError, .incompleteTrendHistory)
+        }
         XCTAssertEqual(MockURLProtocol.requestedPaths, [
             "/repos/owner/repo/forks?sort=newest&per_page=100",
             "/repos/owner/repo/forks?sort=newest&per_page=100&page=2"
