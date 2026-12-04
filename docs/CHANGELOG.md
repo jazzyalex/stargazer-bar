@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.8.2] - 2026-12-03
+
+### Fixes
+
+- A mismatch between GitHub’s fork count and its dated fork list no longer blocks star chart recovery. This lets Agent Sessions rebuild the chart that showed a false **+232** on November 24.
+
 ## [0.8.1] - 2026-12-03
 
 ### Fixes

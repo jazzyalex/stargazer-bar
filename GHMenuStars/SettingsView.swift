@@ -891,7 +891,7 @@ struct SettingsView: View {
                     && $0.name.caseInsensitiveCompare(name) == .orderedSame
             })?.id else { return }
             if !points.isEmpty {
-                repoStore.setTrendPoints(points, range: .all, coveredThrough: checkedAt, for: id)
+                repoStore.setTrendPoints(points, range: .all, coveredThrough: checkedAt, reportedForks: forks, for: id)
             }
             repoStore.setMaintainerRadar(radar.hasData ? radar : nil, for: id)
         }
@@ -911,10 +911,10 @@ struct SettingsView: View {
             let (allStarDates, allForkDates) = try await (starDates, forkDates)
             let resolvedStarDates = allStarDates.filter { $0 <= checkedAt }
             let resolvedForkDates = allForkDates.filter { $0 <= checkedAt }
-            guard resolvedStarDates.count <= stars, resolvedForkDates.count <= forks else { return [] }
+            guard resolvedStarDates.count <= stars else { return [] }
             return RepoTrendBuilder.points(
                 stars: stars,
-                forks: forks,
+                forks: max(forks, resolvedForkDates.count),
                 starDates: resolvedStarDates,
                 forkDates: resolvedForkDates,
                 range: .all,

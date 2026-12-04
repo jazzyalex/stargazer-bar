@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import os
 
 enum StarAskPromptTrigger: Equatable {
     case starIncrease(Int)
@@ -27,6 +28,10 @@ enum StarAskPromptTrigger: Equatable {
 
 @MainActor
 final class RepoPollingService {
+    private static let trendHistoryLog = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "com.jazzyalex.StargazerBar", category: "TrendHistory"
+    )
+
     let gitHubClient: GitHubClient
     let repoAccess: GitHubRepoAccess
     let stargazerTracking: StargazerTrackingService?
@@ -344,10 +349,11 @@ final class RepoPollingService {
     ) async -> [RepoTrendPoint]? {
         let last = repo.trendPoints.last
         let since = repo.trendRange == .all && !repo.isPrivate ? repo.trendCoveredThrough : nil
-        if since != nil, last?.stars == stars, last?.forks == forks { return nil }
+        let reportedForksAtCoverage = repo.trendReportedForks ?? last?.forks
+        if since != nil, last?.stars == stars, reportedForksAtCoverage == forks { return nil }
 
         do {
-            if let since, last != nil {
+            if let since, let last, let reportedForksAtCoverage {
                 do {
                     async let starDates = trendStarDates(for: repo, since: since, limit: GitHubClient.trendPageLimit,
                                                         expectedCount: stars, identityCheck: identityCheck)
@@ -359,7 +365,7 @@ final class RepoPollingService {
                         newStarDates: newStarDates.filter { $0 > since },
                         newForkDates: newForkDates.filter { $0 > since },
                         totalStars: stars,
-                        totalForks: forks,
+                        totalForks: last.forks + (forks - reportedForksAtCoverage),
                         now: checkedAt
                     ) {
                         return extended
@@ -379,18 +385,28 @@ final class RepoPollingService {
             let (allStarDates, allForkDates) = try await (starDates, forkDates)
             let resolvedStarDates = allStarDates.filter { $0 <= checkedAt }
             let resolvedForkDates = allForkDates.filter { $0 <= checkedAt }
-            guard resolvedStarDates.count <= stars, resolvedForkDates.count <= forks else { return nil }
-            if let since, let last {
+            let slug = "\(repo.owner)/\(repo.name)"
+            guard resolvedStarDates.count <= stars else {
+                Self.trendHistoryLog.warning("Star history backfill held: \(resolvedStarDates.count, privacy: .public) dated stars, \(stars, privacy: .public) reported (repository: \(slug, privacy: .private(mask: .hash)))")
+                return nil
+            }
+            if let since, let last, let reportedForksAtCoverage {
                 // A complete list can also repair changes older than the cutoff.
                 // A capped list needs enough dated additions to explain growth.
                 let addedStars = resolvedStarDates.lazy.filter { $0 > since }.count
                 let addedForks = resolvedForkDates.lazy.filter { $0 > since }.count
                 guard resolvedStarDates.count == stars || addedStars >= stars - last.stars,
-                      resolvedForkDates.count == forks || addedForks >= forks - last.forks else { return nil }
+                      resolvedForkDates.count >= forks || addedForks >= forks - reportedForksAtCoverage else {
+                    Self.trendHistoryLog.warning("History backfill held: dated additions do not explain reported growth (repository: \(slug, privacy: .private(mask: .hash)))")
+                    return nil
+                }
+            }
+            if resolvedForkDates.count > forks {
+                Self.trendHistoryLog.notice("Fork history has \(resolvedForkDates.count, privacy: .public) dated forks and GitHub reports \(forks, privacy: .public) (repository: \(slug, privacy: .private(mask: .hash)))")
             }
             return RepoTrendBuilder.points(
                 stars: stars,
-                forks: forks,
+                forks: max(forks, resolvedForkDates.count),
                 starDates: resolvedStarDates,
                 forkDates: resolvedForkDates,
                 range: .all,

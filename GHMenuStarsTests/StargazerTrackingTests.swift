@@ -228,15 +228,15 @@ final class StargazerTrackingTests: XCTestCase {
         let secondMissedStar = day(-3).addingTimeInterval(3600)
         let savedPoints = (-14 ... -7).map { RepoTrendPoint(date: day($0), stars: $0 == -7 ? 101 : 100, forks: 10) }
         let tracked = TrackedRepo(owner: "owner", name: "repo", source: .manual,
-            lastStars: 101, lastForks: 10, lastSuccessfulCheckAt: coveredThrough, trendPoints: savedPoints,
-            trendRange: .all, trendCoveredThrough: coveredThrough)
+            lastStars: 101, lastForks: 9, lastSuccessfulCheckAt: coveredThrough, trendPoints: savedPoints,
+            trendRange: .all, trendCoveredThrough: coveredThrough, trendReportedForks: 9)
         store.setTrackedRepo(tracked)
 
         let starsPath = repo + "/stargazers?per_page=100"
         let forksPath = repo + "/forks?sort=newest&per_page=100"
         let formatter = ISO8601DateFormatter()
         var metadata = repoBody(count: 103)
-        metadata["forks_count"] = 11
+        metadata["forks_count"] = 10
         MockURLProtocol.responses = [
             repo: response(metadata, headers: ["ETag": "metadata"]),
             repo + "/releases?per_page=100": response([]),
@@ -247,7 +247,8 @@ final class StargazerTrackingTests: XCTestCase {
         await polling.refresh(repo: tracked)
         let failed = try XCTUnwrap(TrackedRepoStore(defaults: defaults, legacyDefaults: nil).trackedRepos.first)
         XCTAssertEqual(failed.lastStars, 103)
-        XCTAssertEqual(failed.lastForks, 11)
+        XCTAssertEqual(failed.lastForks, 10)
+        XCTAssertEqual(failed.trendReportedForks, 9)
         XCTAssertGreaterThan(try XCTUnwrap(failed.lastSuccessfulCheckAt), secondMissedStar)
         XCTAssertEqual(failed.trendCoveredThrough, coveredThrough)
         XCTAssertEqual(failed.trendPoints, savedPoints)
@@ -265,6 +266,8 @@ final class StargazerTrackingTests: XCTestCase {
         await polling.refresh(repo: incomplete)
         let recovered = try XCTUnwrap(TrackedRepoStore(defaults: defaults, legacyDefaults: nil).trackedRepos.first)
         XCTAssertEqual(recovered.trendCoveredThrough, recovered.lastSuccessfulCheckAt)
+        XCTAssertEqual(recovered.trendReportedForks, 10)
+        XCTAssertEqual(recovered.trendPoints.last?.forks, 11)
         XCTAssertEqual(Array(recovered.trendPoints.prefix(savedPoints.count)), savedPoints)
         XCTAssertEqual(recovered.trendPoints.first { $0.date == day(-5) }, RepoTrendPoint(date: day(-5), stars: 102, forks: 11))
         XCTAssertEqual(recovered.trendPoints.first { $0.date == day(-3) }?.stars, 103)
@@ -286,7 +289,7 @@ final class StargazerTrackingTests: XCTestCase {
             RepoTrendPoint(date: day(offset), stars: offset < 0 ? 721 : 953 + offset, forks: offset < 0 ? 46 : 74)
         }
         let tracked = TrackedRepo(owner: "jazzyalex", name: "agent-sessions", source: .manual, lastStars: 959,
-            lastForks: 74, lastSuccessfulCheckAt: day(6).addingTimeInterval(3600), trendPoints: savedPoints, trendRange: .all)
+            lastForks: 75, lastSuccessfulCheckAt: day(6).addingTimeInterval(3600), trendPoints: savedPoints, trendRange: .all)
         store.setTrackedRepo(tracked)
         let legacy = try XCTUnwrap(TrackedRepoStore(defaults: defaults, legacyDefaults: nil).trackedRepos.first)
         XCTAssertNil(legacy.trendCoveredThrough)
@@ -301,9 +304,10 @@ final class StargazerTrackingTests: XCTestCase {
         let starDates = (olderStars + missedStars + (0...6).map(day)).map {
             ["starred_at": formatter.string(from: $0.addingTimeInterval(3600))]
         }
-        let forks = Array(repeating: ["created_at": formatter.string(from: day(-plateauDays - 1))], count: 74)
+        // GitHub currently returns one more dated fork than repo metadata reports.
+        let forks = Array(repeating: ["created_at": formatter.string(from: day(-plateauDays - 1))], count: 76)
         MockURLProtocol.responses = [
-            path: response(["full_name": "jazzyalex/agent-sessions", "stargazers_count": 959, "forks_count": 74, "private": false]),
+            path: response(["full_name": "jazzyalex/agent-sessions", "stargazers_count": 959, "forks_count": 75, "private": false]),
             path + "/releases?per_page=100": response([]),
             starsPath: response([]),
             path + "/forks?sort=newest&per_page=100": response(forks)
@@ -331,6 +335,9 @@ final class StargazerTrackingTests: XCTestCase {
         await polling.refresh(repo: afterEmptyForks)
         let repaired = try XCTUnwrap(store.trackedRepos.first)
         XCTAssertNotNil(repaired.trendCoveredThrough)
+        XCTAssertEqual(repaired.lastForks, 75)
+        XCTAssertEqual(repaired.trendReportedForks, 75)
+        XCTAssertEqual(repaired.trendPoints.last?.forks, 76)
         XCTAssertEqual(repaired.trendPoints.first { $0.date == day(-1) }?.stars, 952)
         XCTAssertEqual(repaired.trendPoints.first { $0.date == november24 }?.stars, 953)
         XCTAssertEqual(TrendAnomalyDetector.dailyGains(repaired.trendPoints).first { $0.date == november24 }?.gain, 1)
@@ -340,6 +347,7 @@ final class StargazerTrackingTests: XCTestCase {
         MockURLProtocol.requestedPaths = []
         await polling.refresh(repo: repaired)
         XCTAssertFalse(MockURLProtocol.requestedPaths.contains(starsPath))
+        XCTAssertFalse(MockURLProtocol.requestedPaths.contains(forksPath))
         XCTAssertEqual(store.trackedRepos.first?.trendCoveredThrough, repaired.trendCoveredThrough)
     }
 

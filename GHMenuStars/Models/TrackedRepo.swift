@@ -360,6 +360,8 @@ struct TrackedRepo: Codable, Identifiable, Equatable {
     var trendRange: RepoTrendRange?
     /// Event cutoff of the saved curve. A missing value also marks pre-fix charts for backfill.
     var trendCoveredThrough: Date?
+    /// Repository metadata can report a different count than the dated fork list.
+    var trendReportedForks: Int?
     var maintainerRadar: RepoMaintainerRadar?
     var latestRelease: LatestReleaseSummary?
     var recentReleases: RecentReleasesSummary?
@@ -397,6 +399,7 @@ struct TrackedRepo: Codable, Identifiable, Equatable {
         case trendPoints
         case trendRange
         case trendCoveredThrough
+        case trendReportedForks
         case maintainerRadar
         case latestRelease
         case recentReleases
@@ -431,6 +434,7 @@ struct TrackedRepo: Codable, Identifiable, Equatable {
         trendPoints: [RepoTrendPoint] = [],
         trendRange: RepoTrendRange? = nil,
         trendCoveredThrough: Date? = nil,
+        trendReportedForks: Int? = nil,
         maintainerRadar: RepoMaintainerRadar? = nil,
         latestRelease: LatestReleaseSummary? = nil,
         recentReleases: RecentReleasesSummary? = nil,
@@ -463,6 +467,7 @@ struct TrackedRepo: Codable, Identifiable, Equatable {
         self.trendPoints = trendPoints
         self.trendRange = trendRange
         self.trendCoveredThrough = trendCoveredThrough
+        self.trendReportedForks = trendReportedForks
         self.maintainerRadar = maintainerRadar
         self.latestRelease = latestRelease
         self.recentReleases = recentReleases
@@ -499,6 +504,7 @@ struct TrackedRepo: Codable, Identifiable, Equatable {
         trendPoints = try container.decodeIfPresent([RepoTrendPoint].self, forKey: .trendPoints) ?? []
         trendRange = try container.decodeIfPresent(RepoTrendRange.self, forKey: .trendRange)
         trendCoveredThrough = try container.decodeIfPresent(Date.self, forKey: .trendCoveredThrough)
+        trendReportedForks = try container.decodeIfPresent(Int.self, forKey: .trendReportedForks)
         maintainerRadar = try container.decodeIfPresent(RepoMaintainerRadar.self, forKey: .maintainerRadar)
         latestRelease = try container.decodeIfPresent(LatestReleaseSummary.self, forKey: .latestRelease)
         recentReleases = try container.decodeIfPresent(RecentReleasesSummary.self, forKey: .recentReleases)
