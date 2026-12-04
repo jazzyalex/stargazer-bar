@@ -5,6 +5,46 @@
         <link>https://github.com/jazzyalex/stargazer-bar</link>
         <description>Stargazer Bar release feed.</description>
         <item>
+            <title>0.8.1</title>
+            <pubDate>Thu, 03 Dec 2026 21:15:49 -0800</pubDate>
+            <sparkle:version>18</sparkle:version>
+            <sparkle:shortVersionString>0.8.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description><![CDATA[<style>
+.rn { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; font-size: 13px; line-height: 1.55; color: #1d1d1f; -webkit-font-smoothing: antialiased; padding: 2px; }
+.rn h2 { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 2px; }
+.rn h3 { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #86868b; margin: 18px 0 6px; }
+.rn h3.hl { color: #0071e3; }
+.rn ul { margin: 0; padding-left: 18px; }
+.rn li { margin: 5px 0; }
+.rn ul.highlights li { margin: 9px 0; }
+.rn strong { font-weight: 650; }
+.rn code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.9em; background: rgba(0,0,0,0.06); padding: 1px 5px; border-radius: 5px; }
+.rn a { color: #0071e3; text-decoration: none; }
+.rn .more { color: #86868b; font-size: 12px; margin-top: 16px; }
+@media (prefers-color-scheme: dark) {
+  .rn { color: #f5f5f7; }
+  .rn h3 { color: #98989d; }
+  .rn h3.hl { color: #2997ff; }
+  .rn code { background: rgba(255,255,255,0.13); }
+  .rn a { color: #2997ff; }
+}
+</style>
+<div class="rn">
+<h2>What's New in 0.8.1</h2>
+<h3>Fixes</h3>
+<ul>
+<li><strong>Star and fork charts recover after a failed history refresh.</strong> Stargazer Bar keeps its last chart and retries from the last date it covered. Existing charts rebuild on a successful history check, correcting false spikes in <strong>Best day</strong> and <strong>Peak week</strong>.</li>
+<li>Failed star and fork history requests now record the cause in the Mac’s local system log.</li>
+</ul>
+<p class="more">If Stargazer Bar helps, please <a href="https://github.com/jazzyalex/stargazer-bar">star it on GitHub</a> so other maintainers can find it.</p>
+<p class="more">Full release notes: <a href="https://github.com/jazzyalex/stargazer-bar/releases/tag/v0.8.1">https://github.com/jazzyalex/stargazer-bar/releases/tag/v0.8.1</a></p>
+</div>
+]]></description>
+            <enclosure url="https://github.com/jazzyalex/stargazer-bar/releases/download/v0.8.1/Stargazer-Bar-0.8.1.zip" length="4126839" type="application/octet-stream" sparkle:edSignature="862u1dpJzGMogfNdbN+ydWeRbY+CsrNnh5DvZaGUMRdUeQr4GvYaJwah117qRcM9vdDOCqm3ZEp9UZFQwWqgDw=="/>
+        </item>
+        <item>
             <title>0.8.0</title>
             <pubDate>Mon, 23 Nov 2026 23:17:37 -0800</pubDate>
             <sparkle:version>17</sparkle:version>
@@ -85,46 +125,6 @@
 </div>
 ]]></description>
             <enclosure url="https://github.com/jazzyalex/stargazer-bar/releases/download/v0.7.1/Stargazer-Bar-0.7.1.zip" length="3724746" type="application/octet-stream" sparkle:edSignature="s472dohXD9YD6RYjfn11s8rnU23Ue6P0kurSKInRpylDZ/xhVwo0LFhTsiGICfHaeSNlbPNMykkMm27+at/ADA=="/>
-        </item>
-        <item>
-            <title>0.7.0</title>
-            <pubDate>Thu, 16 Jul 2026 14:40:10 -0700</pubDate>
-            <sparkle:version>15</sparkle:version>
-            <sparkle:shortVersionString>0.7.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description><![CDATA[<style>
-.rn { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; font-size: 13px; line-height: 1.55; color: #1d1d1f; -webkit-font-smoothing: antialiased; padding: 2px; }
-.rn h2 { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 2px; }
-.rn h3 { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #86868b; margin: 18px 0 6px; }
-.rn h3.hl { color: #0071e3; }
-.rn ul { margin: 0; padding-left: 18px; }
-.rn li { margin: 5px 0; }
-.rn ul.highlights li { margin: 9px 0; }
-.rn strong { font-weight: 650; }
-.rn code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.9em; background: rgba(0,0,0,0.06); padding: 1px 5px; border-radius: 5px; }
-.rn a { color: #0071e3; text-decoration: none; }
-.rn .more { color: #86868b; font-size: 12px; margin-top: 16px; }
-@media (prefers-color-scheme: dark) {
-  .rn { color: #f5f5f7; }
-  .rn h3 { color: #98989d; }
-  .rn h3.hl { color: #2997ff; }
-  .rn code { background: rgba(255,255,255,0.13); }
-  .rn a { color: #2997ff; }
-}
-</style>
-<div class="rn">
-<h2>What's New in 0.7.0</h2>
-<h3>Features</h3>
-<ul>
-<li><strong>Redesigned Repository settings.</strong> Your repositories — public and private — are saved and shown the moment you open Settings, and refresh quietly in the background. No more empty list when you reopen Settings, and no &quot;Load Repos&quot; button to find. Adding a repo is now one search-and-filter list with inline <strong>+</strong> buttons (All / Public / Private, private repos flagged with a lock), plus a field to paste <code>owner/repo</code> or a URL for anything not listed.</li>
-<li><strong>Far fewer Keychain password prompts.</strong> Your GitHub tokens now live in a single Keychain item, and Stargazer Bar only asks for your Keychain password on deliberate actions — Refresh, Reconnect, or adding a private repo. Launch, background refreshes, and installing updates never prompt. (Loading repos used to ask twice, and every update re-prompted.) Your existing sign-in and private-repo token migrate automatically.</li>
-</ul>
-<p class="more">If Stargazer Bar helps, please <a href="https://github.com/jazzyalex/stargazer-bar">star it on GitHub</a> so other maintainers can find it.</p>
-<p class="more">Full release notes: <a href="https://github.com/jazzyalex/stargazer-bar/releases/tag/v0.7.0">https://github.com/jazzyalex/stargazer-bar/releases/tag/v0.7.0</a></p>
-</div>
-]]></description>
-            <enclosure url="https://github.com/jazzyalex/stargazer-bar/releases/download/v0.7.0/Stargazer-Bar-0.7.0.zip" length="3717415" type="application/octet-stream" sparkle:edSignature="BmR+6EKNSpdH8zSzu0sGhZBmxQNMx3e9T8zsuODbmt9BdxdnOMxIGlCvDoyMzkrLLx7do01Xcj/fLYkjZoCjCQ=="/>
         </item>
     </channel>
 </rss>
